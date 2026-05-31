@@ -1,0 +1,8 @@
+{
+  "name": "traderflow-webhook-relay",
+  "version": "1.0.0",
+  "description": "Webhook relay server for TraderFlow",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
