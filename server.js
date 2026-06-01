@@ -1,28 +1,8 @@
 const http = require('http');
-const https = require('https');
-
 const PORT = process.env.PORT || 3000;
-const TRADERFLOW_URL = process.env.TRADERFLOW_URL || '';
 
-function forwardToTraderFlow(payload) {
-  if (!TRADERFLOW_URL) return;
-  try {
-    const data = JSON.stringify(payload);
-    const url = new URL(TRADERFLOW_URL);
-    const lib = url.protocol === 'https:' ? https : http;
-    const req = lib.request({
-      hostname: url.hostname,
-      port: url.port || (url.protocol === 'https:' ? 443 : 80),
-      path: '/webhook',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }
-    }, (res) => {
-      console.log('TraderFlow respondió:', res.statusCode);
-    });
-    req.write(data);
-    req.end();
-  } catch(e) { console.error('Error forwarding:', e.message); }
-}
+const signals = [];
+let lastId = 0;
 
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -33,7 +13,7 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, msg: 'TraderFlow Webhook Relay OK', time: new Date().toISOString() }));
+    res.end(JSON.stringify({ ok: true, msg: 'TraderFlow Webhook Relay OK', total: signals.length }));
     return;
   }
 
@@ -43,14 +23,13 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       try {
         const payload = JSON.parse(body);
-        console.log('📡 Señal recibida:', JSON.stringify(payload));
-        // Guardar en memoria temporal
-        signals.unshift({ ...payload, received_at: new Date().toISOString() });
+        lastId++;
+        const senal = { ...payload, id: lastId, received_at: new Date().toISOString(), procesada: false };
+        signals.unshift(senal);
         if (signals.length > 1000) signals.pop();
-        // Reenviar a TraderFlow si está configurado
-        forwardToTraderFlow(payload);
+        console.log(`📡 Señal #${lastId} recibida:`, JSON.stringify(payload));
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, received: true }));
+        res.end(JSON.stringify({ ok: true, id: lastId }));
       } catch(e) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'JSON inválido' }));
@@ -59,14 +38,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && req.url === '/signals') {
+  // TraderFlow consulta señales nuevas desde un ID
+  if (req.method === 'GET' && req.url.startsWith('/signals')) {
+    const urlParams = new URL(req.url, 'http://localhost');
+    const sinceId = parseInt(urlParams.searchParams.get('since_id') || '0');
+    const nuevas = signals.filter(s => s.id > sinceId && !s.procesada);
+    // Marcar como procesadas
+    nuevas.forEach(s => { s.procesada = true; });
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, signals, total: signals.length }));
+    res.end(JSON.stringify({ ok: true, signals: nuevas, total: nuevas.length }));
     return;
   }
 
   res.writeHead(404); res.end('Not found');
 });
 
-const signals = [];
 server.listen(PORT, () => console.log(`🚀 Servidor webhook en puerto ${PORT}`));
